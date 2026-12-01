@@ -393,19 +393,32 @@ PREVIEW                                          *asciidoc.nvim-preview*
     `asciidoctor` in `$PATH`; an error from the server is shown with
     |vim.notify()|. From then on the plugin sends the cursor line to the
     server on |CursorMoved|, |CursorMovedI| and |BufEnter| in AsciiDoc
-    buffers of the same client, at most every 100 ms, and the page scrolls
-    to it. Nothing is sent before the command has succeeded.
+    buffers of the same client, at most every 100 ms, with the cursor's
+    height in the window. The page scrolls only as far as needed to keep
+    the cursor's block between 15% and 85% of its height; after a jump
+    (a search, |gg|, |G|, another buffer) it shows the block at the
+    cursor's height, or its section's heading at the top when the block
+    still fits below it. A deck shows the cursor's slide instead. Nothing
+    is sent before the command has succeeded.
 
     The page also works towards the editor; both can be switched off in
     the page:
-    - Scrolling the page puts the line on its reading line, a quarter
-      down the page, at the top of the window (`asciidoc/revealLine`), in
-      the current buffer only. Nothing happens when that line is already
-      at the top; the cursor moves only as far as the new view needs, and
-      that move is not sent back to the page.
-    - When a chapter of an included file crosses the reading line, the
+    - Scrolling the page moves the cursor to the line at its reading
+      point and keeps that line at the same height in the window
+      (`asciidoc/revealLine`), in the current buffer only: in the middle
+      of the document the text scrolls around the cursor, at the top of
+      the page the first line is at the top of the window, at its end the
+      last line at the bottom. Nothing happens when the line is already
+      there, within one screen row.
+    - A jump in the page (a link, the table of contents) and a slide or
+      fragment change in a deck move the cursor to the line; the view
+      moves only when the line lies outside 15% to 85% of the window,
+      then it shows the section's or slide's heading at the top if the
+      line still fits below it, else the line in the middle.
+    - When a chapter of an included file crosses the reading point, the
       cursor goes to its `include::` line; at the top and the end of the
-      page it goes to the first and the last line.
+      page it goes to the first and the last line. None of these cursor
+      moves is sent back to the page.
     - A double-click on a block opens its source line, also in another
       file (`window/showDocument`, Neovim's own handler). Neovim cannot
       bring the terminal to the front; switch to it yourself.

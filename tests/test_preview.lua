@@ -235,17 +235,65 @@ local function open_long_buffer()
     child.lua("vim.wait(300)")
 end
 
--- Deliver asciidoc/revealLine from the buffer's client, as the server sends it.
-local function reveal(uri, line, cursor)
+-- Deliver asciidoc/revealLine with `params` from the buffer's client, as the
+-- server sends it, the current buffer's URI unless `params` names one; the
+-- fields named in `nulls` arrive as JSON null (vim.NIL).
+local function deliver(params, nulls)
     child.lua(
         [[
-        local uri, line, cursor = ...
+        local params, nulls = ...
+        params.uri = params.uri or vim.uri_from_bufnr(0)
+        for _, name in ipairs(nulls) do
+            params[name] = vim.NIL
+        end
         local client = vim.lsp.get_clients({ bufnr = 0, name = "asciidoc" })[1]
         local handler = client.handlers["asciidoc/revealLine"] or vim.lsp.handlers["asciidoc/revealLine"]
-        handler(nil, { uri = uri, line = line, cursor = cursor }, { client_id = client.id, method = "asciidoc/revealLine" })
+        handler(nil, params, { client_id = client.id, method = "asciidoc/revealLine" })
     ]],
-        { uri, line, cursor == true }
+        { params, nulls or {} }
     )
+end
+
+-- Deliver asciidoc/revealLine for `uri`, as the server sends it.
+local function reveal(uri, line, cursor)
+    deliver({ uri = uri, line = line, cursor = cursor == true })
+end
+
+-- Deliver asciidoc/revealLine with a `place` on `line` and the `fields`
+-- (frac, jump) in it; the message's own `line` is the same.
+local function reveal_with(line, fields)
+    deliver({ line = line, cursor = false, place = vim.tbl_extend("force", { line = line }, fields) })
+end
+
+-- Keep the preview's throttle timer as _G.send_timer when the plugin creates
+-- it; call before the preview opens.
+local function capture_send_timer()
+    child.lua([[
+        local new_timer = vim.uv.new_timer
+        vim.uv.new_timer = function()
+            local timer = new_timer()
+            if debug.getinfo(2, "S").source:match("asciidoc/preview%.lua$") then
+                _G.send_timer = timer
+            end
+            return timer
+        end
+    ]])
+end
+
+-- Wait until a pending cursor send has fired and run, without a fixed delay:
+-- the timer stops, then whatever it scheduled runs before a later callback.
+local function settle_send()
+    child.lua([[
+        vim.wait(5000, function() return _G.send_timer ~= nil and not _G.send_timer:is_active() end, 5)
+        local done = false
+        vim.schedule(function() done = true end)
+        vim.wait(5000, function() return done end, 5)
+    ]])
+end
+
+-- The window's top line and the cursor.
+local function view()
+    return child.lua_get("{ vim.fn.line('w0'), vim.api.nvim_win_get_cursor(0) }")
 end
 
 T["revealLine puts the line at the top of the window"] = function()
@@ -412,6 +460,242 @@ T["a cursor report still pending when a revealLine arrives does not send the for
     expect.equality(vim.tbl_contains(lines, 49), false)
 end
 
+T["revealLine with frac puts the cursor on the line at that height of the window"] = function()
+    open_long_buffer()
+    -- Row 10 of the rows 0 to 21: buffer line 100 with 90 at the top.
+    reveal_with(99, { frac = 10 / 21 })
+    expect.equality(view(), { 90, { 100, 0 } })
+end
+
+T["revealLine with frac shows the file's first line at the top near the start"] = function()
+    open_long_buffer()
+    child.lua("vim.api.nvim_win_set_cursor(0, { 150, 0 }); vim.fn.winrestview({ topline = 140 })")
+    reveal_with(2, { frac = 0.5 })
+    expect.equality(view(), { 1, { 3, 0 } })
+end
+
+T["revealLine with frac does not show past the file's end"] = function()
+    open_long_buffer()
+    reveal_with(199, { frac = 1 })
+    expect.equality(view(), { 179, { 200, 0 } })
+    reveal_with(194, { frac = 0.1 })
+    expect.equality(view(), { 179, { 195, 0 } })
+end
+
+T["revealLine with frac counts wrapped rows"] = function()
+    open_long_buffer()
+    child.lua([[
+        vim.wo.wrap = true
+        local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+        -- Lines 95 to 99 take three screen rows each in 80 columns.
+        for i = 95, 99 do lines[i] = string.rep("word ", 40) end
+        vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+    ]])
+    reveal_with(99, { frac = 15 / 21 })
+    expect.equality(view(), { 95, { 100, 0 } })
+end
+
+T["revealLine with frac keeps scrolloff away from the window's edges"] = function()
+    open_long_buffer()
+    child.lua("vim.wo.scrolloff = 5")
+    reveal_with(99, { frac = 0 })
+    expect.equality(view(), { 95, { 100, 0 } })
+    reveal_with(119, { frac = 1 })
+    expect.equality(view(), { 104, { 120, 0 } })
+    -- At the start and the end of the file the line reaches the edge.
+    reveal_with(0, { frac = 0 })
+    expect.equality(view(), { 1, { 1, 0 } })
+    reveal_with(199, { frac = 1 })
+    expect.equality(view(), { 179, { 200, 0 } })
+end
+
+T["revealLine with frac does nothing within one row of the line's height"] = function()
+    open_long_buffer()
+    child.lua("vim.api.nvim_win_set_cursor(0, { 100, 3 }); vim.fn.winrestview({ topline = 90, lnum = 100, col = 3 })")
+    reveal_with(99, { frac = 11 / 21 })
+    expect.equality(view(), { 90, { 100, 3 } })
+    reveal_with(99, { frac = 12 / 21 })
+    expect.equality(view(), { 88, { 100, 3 } })
+end
+
+T["the cursor move a revealLine with frac forces is not sent back"] = function()
+    capture_send_timer()
+    open_long_buffer()
+    child.lua("_G.moved = {}")
+    reveal_with(99, { frac = 0.5 })
+    child.cmd("doautocmd CursorMoved")
+    settle_send()
+    expect.equality(child.lua_get("#_G.moved"), 0)
+end
+
+-- Open the preview on a 200-line buffer whose `headings` (line → text)
+-- start sections; every other line is a paragraph line `Line N`.
+local function open_sectioned_buffer(headings)
+    open_long_buffer()
+    child.lua(
+        [[
+        local headings = ...
+        local lines = {}
+        for i = 1, 200 do lines[i] = "Line " .. i end
+        for lnum, text in pairs(headings) do
+            lines[tonumber(lnum)] = text
+            if tonumber(lnum) > 1 then lines[tonumber(lnum) - 1] = "" end
+        end
+        vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+        -- Closed section folds would hide the lines.
+        vim.wo.foldenable = false
+        vim.api.nvim_win_set_cursor(0, { 1, 0 })
+        vim.fn.winrestview({ topline = 1 })
+    ]],
+        { headings }
+    )
+end
+
+local DOCUMENT = { ["1"] = "= Document", ["40"] = "== First", ["100"] = "== Second", ["150"] = "=== Deeper" }
+local DECK = { ["1"] = "= Deck", ["30"] = "== Slide one", ["60"] = "== Slide two", ["120"] = "== Slide three" }
+
+T["revealLine with jump only moves the cursor when the line is inside the band"] = function()
+    open_sectioned_buffer(DOCUMENT)
+    child.lua("vim.fn.winrestview({ topline = 90, lnum = 92, col = 0 })")
+    -- Row 10 of the rows 0 to 21; the band holds the rows 4 to 17.
+    deliver({ line = 99, cursor = true, place = { line = 99, jump = true } })
+    expect.equality(view(), { 90, { 100, 0 } })
+end
+
+T["revealLine with jump puts the section's heading at the top when the line fits below it"] = function()
+    open_sectioned_buffer(DOCUMENT)
+    reveal_with(109, { jump = true })
+    expect.equality(view(), { 100, { 110, 0 } })
+    -- Row 17 below the heading is still inside the band.
+    reveal_with(166, { jump = true })
+    expect.equality(view(), { 150, { 167, 0 } })
+end
+
+T["revealLine with jump centres a line far below its heading"] = function()
+    open_sectioned_buffer(DOCUMENT)
+    reveal_with(129, { jump = true })
+    expect.equality(view(), { 119, { 130, 0 } })
+    -- In view but above the band: a jump all the same.
+    reveal_with(119, { jump = true })
+    expect.equality(view(), { 109, { 120, 0 } })
+end
+
+T["revealLine with jump moves the view when the line is inside the band but within scrolloff"] = function()
+    open_sectioned_buffer(DOCUMENT)
+    child.lua("vim.wo.scrolloff = 8; vim.fn.winrestview({ topline = 90, lnum = 98, col = 0 })")
+    -- Row 5 is inside the band but 8 rows of scrolloff keep the rows 8 to
+    -- 13 only: centred, as the heading at 40 lies too far above.
+    reveal_with(94, { jump = true })
+    expect.equality(view(), { 84, { 95, 0 } })
+    -- Row 16 below the top line 90: the heading at 100 fits above it, kept
+    -- 8 rows of scrolloff above the line.
+    child.lua("vim.fn.winrestview({ topline = 90, lnum = 98, col = 0 })")
+    reveal_with(105, { jump = true })
+    expect.equality(view(), { 98, { 106, 0 } })
+end
+
+T["revealLine with jump does not show past the file's end"] = function()
+    open_sectioned_buffer(DOCUMENT)
+    reveal_with(194, { jump = true })
+    expect.equality(view(), { 179, { 195, 0 } })
+end
+
+T["revealLine with jump follows a deck's slides and fragments"] = function()
+    open_sectioned_buffer(DECK)
+    -- A slide: its heading at the top.
+    reveal_with(59, { jump = true })
+    expect.equality(view(), { 60, { 60, 0 } })
+    -- A fragment inside the band: the view stays.
+    reveal_with(69, { jump = true })
+    expect.equality(view(), { 60, { 70, 0 } })
+    reveal_with(75, { jump = true })
+    expect.equality(view(), { 60, { 76, 0 } })
+    -- A fragment far down a long slide: centred.
+    reveal_with(99, { jump = true })
+    expect.equality(view(), { 89, { 100, 0 } })
+end
+
+T["the cursor move a revealLine with jump forces is not sent back"] = function()
+    capture_send_timer()
+    open_sectioned_buffer(DOCUMENT)
+    child.lua("_G.moved = {}")
+    reveal_with(129, { jump = true })
+    child.cmd("doautocmd CursorMoved")
+    settle_send()
+    expect.equality(child.lua_get("#_G.moved"), 0)
+end
+
+T["revealLine places place's line, not the message's line"] = function()
+    open_sectioned_buffer(DOCUMENT)
+    -- The message's line is where an editor that puts it at the top shows it.
+    deliver({ line = 9, cursor = true, place = { line = 99, frac = 10 / 21 } })
+    expect.equality(view(), { 90, { 100, 0 } })
+    deliver({ line = 0, cursor = true, place = { line = 109, jump = true } })
+    expect.equality(view(), { 100, { 110, 0 } })
+end
+
+T["revealLine without a place keeps putting the line at the top"] = function()
+    open_long_buffer()
+    child.lua("vim.api.nvim_win_set_cursor(0, { 15, 2 })")
+    -- JSON null arrives as vim.NIL: as good as absent.
+    deliver({ line = 9, cursor = false }, { "place" })
+    expect.equality(view(), { 10, { 15, 2 } })
+    deliver({ line = 119, cursor = true })
+    expect.equality(view(), { 120, { 120, 0 } })
+end
+
+T["revealLine ignores frac and jump beside line, and a place without its fields"] = function()
+    open_long_buffer()
+    child.lua("vim.api.nvim_win_set_cursor(0, { 15, 2 })")
+    deliver({ line = 9, cursor = false, frac = 0.5, jump = true })
+    expect.equality(view(), { 10, { 15, 2 } })
+    deliver({ line = 39, cursor = false, place = { frac = 0.5 } })
+    expect.equality(view(), { 40, { 40, 0 } })
+    deliver({ line = 69, cursor = false, place = { line = 99 } })
+    expect.equality(view(), { 70, { 70, 0 } })
+end
+
+T["cursorMoved sends the cursor's screen row as a fraction of the window"] = function()
+    capture_send_timer()
+    open_long_buffer()
+    expect.equality(child.lua_get("vim.api.nvim_win_get_height(0)"), 22)
+    local function sent_at(lnum, topline)
+        child.lua("vim.api.nvim_win_set_cursor(0, { ..., 0 }); vim.fn.winrestview({ topline = select(2, ...) })", { lnum, topline })
+        child.lua("_G.moved = {}")
+        child.cmd("doautocmd CursorMoved")
+        settle_send()
+        expect.equality(child.lua_get("#_G.moved > 0"), true)
+        return child.lua_get("_G.moved[#_G.moved]")
+    end
+    expect.equality(sent_at(50, 50).frac, 0)
+    expect.equality(sent_at(71, 50).frac, 1)
+    -- Row 8 of the rows 0 to 21.
+    local middle = sent_at(58, 50)
+    expect.equality(middle.line, 57)
+    expect.equality(math.abs(middle.frac - 8 / 21) < 1e-9, true)
+end
+
+T["cursorMoved counts wrapped rows for the fraction"] = function()
+    capture_send_timer()
+    open_long_buffer()
+    child.lua([[
+        vim.wo.wrap = true
+        local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+        -- Lines 1 and 2 take three screen rows each in 80 columns.
+        lines[1] = string.rep("word ", 40)
+        lines[2] = string.rep("word ", 40)
+        vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+        vim.api.nvim_win_set_cursor(0, { 3, 0 })
+        vim.fn.winrestview({ topline = 1 })
+    ]])
+    expect.equality(child.lua_get("vim.fn.winline()"), 7)
+    child.lua("_G.moved = {}")
+    child.cmd("doautocmd CursorMoved")
+    settle_send()
+    expect.equality(child.lua_get("#_G.moved > 0"), true)
+    expect.equality(math.abs(child.lua_get("_G.moved[#_G.moved].frac") - 6 / 21) < 1e-9, true)
+end
+
 T["completes the modes, debug and its actions"] = function()
     helpers.edit_with_lsp(child, "tests/fixtures/basic.adoc")
     expect.equality(child.fn.getcompletion("AsciidocPreview ", "cmdline"), { "document", "part", "debug", "toc" })
@@ -547,19 +831,22 @@ T["debug_table renders sent cursor and page reports side by side"] = function()
                 { seq = 1, kind = "reveal", file = "/b/doc.adoc", line = 1, src = vim.NIL, skipped = vim.NIL,
                   prev = { line = 1, y = 0, what = "synthetic" },
                   next = { line = 12, y = 4800, what = "paragraph data-line-12" },
-                  target = 4800, action = "align", scrollBefore = 0, scrollAfter = 4800, viewport = 900 },
+                  target = 4800, action = "align", opening = true, scrollBefore = 0, scrollAfter = 4800, viewport = 900 },
                 { seq = 1, kind = "html", file = "/b/doc.adoc", following = true, keepLine = vim.NIL,
                   scrollBefore = 4800, scrollAfter = 4800 },
-                { seq = 1, kind = "scroll", file = "/b/ch.adoc", line = 7, cursor = false, scrollY = 5000 },
+                { seq = 1, kind = "scroll", file = "/b/ch.adoc", line = 7, cursor = false, scrollY = 5000,
+                  place = { line = 9, frac = 0.5, jump = false } },
             } },
             { seq = 2, sent = { file = "/b/doc.adoc", line = 5 }, page = {} },
             { seq = 3, sent = vim.NIL, page = {
                 { seq = 3, kind = "reveal", file = "/b/x.adoc", line = 2, src = "not-shown", skipped = "not-shown",
-                  prev = vim.NIL, next = vim.NIL, target = vim.NIL, action = vim.NIL,
+                  prev = vim.NIL, next = vim.NIL, target = vim.NIL, action = vim.NIL, opening = false,
                   scrollBefore = 10, scrollAfter = 10, viewport = 900 },
                 { seq = 3, kind = "html", file = "/b/doc.adoc", following = vim.NIL, keepLine = vim.NIL,
                   scrollBefore = vim.NIL, scrollAfter = 10 },
-                { seq = 3, kind = "scroll", file = "/b/a|b.adoc", line = 4, cursor = vim.NIL, scrollY = 0 },
+                { seq = 3, kind = "scroll", file = "/b/a|b.adoc", line = 4, cursor = vim.NIL, scrollY = 0,
+                  place = { line = 4, frac = vim.NIL, jump = true } },
+                { seq = 3, kind = "scroll", file = "/b/doc.adoc", line = 1, cursor = true, scrollY = 0, place = vim.NIL },
             } },
         },
     })]])
@@ -568,13 +855,14 @@ T["debug_table renders sent cursor and page reports side by side"] = function()
         "",
         "| seq | sent | kind | page | src | prev | next | target | action | scrollY | viewport | note |",
         "|---|---|---|---|---|---|---|---|---|---|---|---|",
-        "| 1 | doc.adoc:1 | reveal | doc.adoc:1 | main | 1@0 synthetic | 12@4800 paragraph data-line-12 | 4800 | align | 0→4800 | 900 | |",
+        "| 1 | doc.adoc:1 | reveal | doc.adoc:1 | main | 1@0 synthetic | 12@4800 paragraph data-line-12 | 4800 | align | 0→4800 | 900 | opening |",
         "| | | html | doc.adoc | | | | | | 4800→4800 | | following |",
-        "| | | scroll | ch.adoc:7 | | | | | | 5000 | | to editor |",
+        "| | | scroll | ch.adoc:7 | | | | | | 5000 | | to editor, place 9 frac 0.5 |",
         "| 2 | doc.adoc:5 | – | | | | | | | | | no report |",
         "| 3 | (unpaired) | reveal | x.adoc:2 | not-shown | | | | | 10 | 900 | skipped: not-shown |",
         "| | | html | doc.adoc | | | | | | →10 | | keep line |",
-        "| | | scroll | a\\|b.adoc:4 | | | | | | 0 | | to editor |",
+        "| | | scroll | a\\|b.adoc:4 | | | | | | 0 | | to editor, place 4 jump |",
+        "| | | scroll | doc.adoc:1 | | | | | | 0 | | to editor, with cursor |",
     })
 end
 
