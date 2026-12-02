@@ -184,47 +184,47 @@ end
 T["server version"] = MiniTest.new_set()
 
 T["server version"]["is OK from the minimum version on"] = function()
-    server_printing("asciidoc-lsp 0.7.0")
-    local entry = lines_matching(checkhealth_lines(), "asciidoc-lsp 0.7.0")
+    server_printing("asciidoc-lsp 0.10.0")
+    local entry = lines_matching(checkhealth_lines(), "asciidoc-lsp 0.10.0")
     expect.equality(#entry, 1)
     expect.equality(entry[1]:find("OK", 1, true) ~= nil, true)
 end
 
 T["server version"]["is OK for a local build after the minimum version"] = function()
-    server_printing("asciidoc-lsp 0.7.0-3-gabc1234-dirty")
-    local entry = lines_matching(checkhealth_lines(), "asciidoc-lsp 0.7.0-3-gabc1234-dirty")
+    server_printing("asciidoc-lsp 0.10.0-3-gabc1234-dirty")
+    local entry = lines_matching(checkhealth_lines(), "asciidoc-lsp 0.10.0-3-gabc1234-dirty")
     expect.equality(#entry, 1)
     expect.equality(entry[1]:find("OK", 1, true) ~= nil, true)
 end
 
 T["server version"]["is an error below the minimum version"] = function()
-    server_printing("asciidoc-lsp 0.6.0")
+    server_printing("asciidoc-lsp 0.9.0")
     local lines = checkhealth_lines()
-    local entry = lines_matching(lines, "asciidoc-lsp 0.6.0 is too old")
+    local entry = lines_matching(lines, "asciidoc-lsp 0.9.0 is too old")
     expect.equality(#entry, 1)
     expect.equality(entry[1]:find("ERROR", 1, true) ~= nil, true)
-    expect.equality(#lines_matching(lines, "asciidoc-lsp >= 0.7.0"), 1)
+    expect.equality(#lines_matching(lines, "asciidoc-lsp >= 0.10.0"), 1)
     expect.equality(#lines_matching(lines, "https://github.com/seflue/asciidoc-lsp/releases"), 1)
 end
 
 T["server version"]["warns for a local build after an older version"] = function()
-    server_printing("asciidoc-lsp 0.6.0-42-gabc1234")
-    local entry = lines_matching(checkhealth_lines(), "asciidoc-lsp 0.6.0-42-gabc1234")
+    server_printing("asciidoc-lsp 0.9.0-42-gabc1234")
+    local entry = lines_matching(checkhealth_lines(), "asciidoc-lsp 0.9.0-42-gabc1234")
     expect.equality(#entry, 1)
     expect.equality(entry[1]:find("WARNING", 1, true) ~= nil, true)
 end
 
 T["server version"]["is OK for a local build in semver form"] = function()
-    server_printing("asciidoc-lsp 0.7.0+3.abc1234.dirty")
-    local entry = lines_matching(checkhealth_lines(), "asciidoc-lsp 0.7.0+3.abc1234.dirty")
+    server_printing("asciidoc-lsp 0.10.0+3.abc1234.dirty")
+    local entry = lines_matching(checkhealth_lines(), "asciidoc-lsp 0.10.0+3.abc1234.dirty")
     expect.equality(#entry, 1)
     expect.equality(entry[1]:find("OK", 1, true) ~= nil, true)
     expect.equality(entry[1]:find("local build", 1, true) ~= nil, true)
 end
 
 T["server version"]["warns for a semver local build after an older version"] = function()
-    server_printing("asciidoc-lsp 0.6.0+42.abc1234")
-    local entry = lines_matching(checkhealth_lines(), "asciidoc-lsp 0.6.0+42.abc1234")
+    server_printing("asciidoc-lsp 0.9.0+42.abc1234")
+    local entry = lines_matching(checkhealth_lines(), "asciidoc-lsp 0.9.0+42.abc1234")
     expect.equality(#entry, 1)
     expect.equality(entry[1]:find("WARNING", 1, true) ~= nil, true)
 end
@@ -237,22 +237,22 @@ T["server version"]["warns for a build without a release tag"] = function()
 end
 
 T["server version"]["is OK for a pre-release above the minimum version"] = function()
-    server_printing("asciidoc-lsp 0.10.0-rc.1")
-    local entry = lines_matching(checkhealth_lines(), "asciidoc-lsp 0.10.0-rc.1")
+    server_printing("asciidoc-lsp 0.11.0-rc.1")
+    local entry = lines_matching(checkhealth_lines(), "asciidoc-lsp 0.11.0-rc.1")
     expect.equality(#entry, 1)
     expect.equality(entry[1]:find("OK", 1, true) ~= nil, true)
 end
 
 T["server version"]["is OK for a local build after a pre-release"] = function()
-    server_printing("asciidoc-lsp 0.10.0-rc.1+3.abc1234")
-    local entry = lines_matching(checkhealth_lines(), "asciidoc-lsp 0.10.0-rc.1+3.abc1234")
+    server_printing("asciidoc-lsp 0.11.0-rc.1+3.abc1234")
+    local entry = lines_matching(checkhealth_lines(), "asciidoc-lsp 0.11.0-rc.1+3.abc1234")
     expect.equality(#entry, 1)
     expect.equality(entry[1]:find("OK", 1, true) ~= nil, true)
 end
 
 T["server version"]["is an error for a pre-release below the minimum version"] = function()
-    server_printing("asciidoc-lsp 0.6.0-rc.1")
-    local entry = lines_matching(checkhealth_lines(), "asciidoc-lsp 0.6.0-rc.1 is too old")
+    server_printing("asciidoc-lsp 0.9.0-rc.1")
+    local entry = lines_matching(checkhealth_lines(), "asciidoc-lsp 0.9.0-rc.1 is too old")
     expect.equality(#entry, 1)
     expect.equality(entry[1]:find("ERROR", 1, true) ~= nil, true)
 end
@@ -263,7 +263,7 @@ T["server version"]["warns when the output cannot be parsed"] = function()
     local entry = lines_matching(lines, "Could not read the asciidoc-lsp version")
     expect.equality(#entry, 1)
     expect.equality(entry[1]:find("WARNING", 1, true) ~= nil, true)
-    expect.equality(#lines_matching(lines, "asciidoc-lsp >= 0.7.0"), 1)
+    expect.equality(#lines_matching(lines, "asciidoc-lsp >= 0.10.0"), 1)
 end
 
 T["server version"]["warns when the server prints nothing"] = function()

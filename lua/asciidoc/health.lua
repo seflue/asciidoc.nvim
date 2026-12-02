@@ -1,6 +1,6 @@
 local M = {}
 
-M.min_server_version = '0.7.0'
+M.min_server_version = '0.10.0'
 M.releases_url = 'https://github.com/seflue/asciidoc-lsp/releases'
 
 local function parse_triple(text)
