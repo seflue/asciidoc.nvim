@@ -10,6 +10,11 @@ Before 1.0, a minor version may contain breaking changes.
 
 ## [Unreleased]
 
+### Changed
+
+- Preview sync keeps context around the cursor instead of pinning its line
+  to the top of the window.
+
 ## [0.4.0] - 2026-11-23
 
 ### Added
