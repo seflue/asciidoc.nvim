@@ -10,6 +10,8 @@ Before 1.0, a minor version may contain breaking changes.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-02
+
 ### Changed
 
 - Preview sync keeps context around the cursor instead of pinning its line
@@ -112,7 +114,8 @@ Before 1.0, a minor version may contain breaking changes.
 - asciidoc-lsp starts automatically for AsciiDoc buffers.
 
 <!-- next-url -->
-[Unreleased]: https://github.com/seflue/asciidoc.nvim/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/seflue/asciidoc.nvim/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/seflue/asciidoc.nvim/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/seflue/asciidoc.nvim/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/seflue/asciidoc.nvim/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/seflue/asciidoc.nvim/compare/v0.2.0...v0.3.0
